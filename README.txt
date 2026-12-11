@@ -12,7 +12,7 @@ SecurityAnalyzer/
   modulo1_firmas.ps1        <- Firmas de hallazgos del Modulo 1
   modulo2_profundo.ps1      <- Analisis profundo con PowerShell
   modulo3_virustotal.ps1    <- Verificacion de hashes en VirusTotal
-  modulo4_html.ps1 <- Generacion del reporte HTML por pestañas
+  modulo4_html.ps1          <- Generacion del reporte HTML por pestañas
   crear_reporte_zip.ps1     <- Empaquetado de reports al finalizar
   README.txt                <- Este archivo
 

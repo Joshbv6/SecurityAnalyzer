@@ -26,6 +26,7 @@ if not exist "%OUTDIR%" mkdir "%OUTDIR%"
 set "DATA_FILE=%OUTDIR%\data_raw.txt"
 set "SCORE_FILE=%OUTDIR%\score.txt"
 set "HTML_OUT=%OUTDIR%\reporte_seguridad.html"
+set "ZIP_OUT=%OUTDIR%\reporte_seguridad.zip"
 
 :: Limpiar ejecuciones anteriores
 if exist "%DATA_FILE%" del "%DATA_FILE%"
@@ -53,6 +54,10 @@ echo.
 echo  Tiempo estimado: 2-5 minutos segun el sistema.
 echo.
 pause
+
+:: Medir solo el tiempo del analisis (modulos 1-3), sin contar la espera inicial.
+set "ANALYSIS_START_UNIX_MS="
+for /f "delims=" %%T in ('powershell -NoProfile -Command "[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()"') do set "ANALYSIS_START_UNIX_MS=%%T"
 
 :: ---- MODULO 1: Analisis base ----
 echo.
@@ -111,7 +116,11 @@ echo.
 :: ---- MODULO 4: Generar HTML ----
 echo.
 echo  [MODULO 4/4] Generando reporte HTML...
-powershell -ExecutionPolicy Bypass -File "%DIR%\modulo4_html_corregido.ps1" -OutDir "%OUTDIR%" -ScoreFile "%SCORE_FILE%" -HtmlOut "%HTML_OUT%"
+if defined ANALYSIS_START_UNIX_MS (
+    powershell -ExecutionPolicy Bypass -File "%DIR%\modulo4_html.ps1" -OutDir "%OUTDIR%" -ScoreFile "%SCORE_FILE%" -HtmlOut "%HTML_OUT%" -AnalysisStartUnixMs !ANALYSIS_START_UNIX_MS!
+) else (
+    powershell -ExecutionPolicy Bypass -File "%DIR%\modulo4_html.ps1" -OutDir "%OUTDIR%" -ScoreFile "%SCORE_FILE%" -HtmlOut "%HTML_OUT%"
+)
 
 set "M4_ERROR=%ERRORLEVEL%"
 
@@ -126,11 +135,30 @@ exit /b 1
 echo [OK] MODULO 4 completado correctamente.
 echo.
 
+:: ---- Crear ZIP con todos los resultados ----
+echo.
+echo  [ZIP] Comprimiendo los archivos de reports...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%DIR%\crear_reporte_zip.ps1" -OutDir "%OUTDIR%"
+set "ZIP_ERROR=%ERRORLEVEL%"
+
+if "%ZIP_ERROR%"=="0" goto ZIP_OK
+
+echo [!!!] No se pudo crear el archivo ZIP.
+echo ERRORLEVEL=%ZIP_ERROR%
+pause
+exit /b 1
+
+:ZIP_OK
+echo [OK] Archivo ZIP creado: %ZIP_OUT%
+echo  Revisa los datos sensibles antes de compartir el paquete.
+echo.
+
 :: ---- Abrir reporte ----
 echo.
 echo  ================================================================
 echo   Analisis completado.
 echo   Reporte: %HTML_OUT%
+echo   ZIP:     %ZIP_OUT%
 echo  ================================================================
 echo.
 start "" "%HTML_OUT%"

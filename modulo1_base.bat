@@ -45,7 +45,7 @@ set "PROC_DDOS=loic.exe hoic.exe pyloris.exe slowloris.exe hulk.exe"
 for %%P in (%PROC_MINEROS%) do (
     tasklist /FI "IMAGENAME eq %%P" 2>nul | find /i "%%P" >nul
     if !errorlevel! EQU 0 (
-        echo  [!!!] MINERO ACTIVO: %%P >> "%LOG%"
+        echo  [ALERT] [+35 pts] MINERO ACTIVO: %%P >> "%LOG%"
         echo  [ALERTA] Minero detectado: %%P
         set /a SCORE+=35
         set /a ALERTAS+=1
@@ -55,7 +55,7 @@ for %%P in (%PROC_MINEROS%) do (
 for %%P in (%PROC_BOTNET%) do (
     tasklist /FI "IMAGENAME eq %%P" 2>nul | find /i "%%P" >nul
     if !errorlevel! EQU 0 (
-        echo  [!!!] RAT/BOTNET ACTIVO: %%P >> "%LOG%"
+        echo  [ALERT] [+45 pts] RAT/BOTNET ACTIVO: %%P >> "%LOG%"
         echo  [ALERTA CRITICA] RAT/BotNet detectado: %%P
         set /a SCORE+=45
         set /a ALERTAS+=1
@@ -65,7 +65,7 @@ for %%P in (%PROC_BOTNET%) do (
 for %%P in (%PROC_DDOS%) do (
     tasklist /FI "IMAGENAME eq %%P" 2>nul | find /i "%%P" >nul
     if !errorlevel! EQU 0 (
-        echo  [!!!] HERRAMIENTA DDoS ACTIVA: %%P >> "%LOG%"
+        echo  [ALERT] [+40 pts] HERRAMIENTA DDoS ACTIVA: %%P >> "%LOG%"
         echo  [ALERTA CRITICA] DDoS tool detectada: %%P
         set /a SCORE+=40
         set /a ALERTAS+=1
@@ -83,7 +83,7 @@ for /f "tokens=2 delims==" %%C in ('wmic cpu get loadpercentage /value 2^>nul ^|
 if defined CPU_USO (
     echo [CPU] Uso actual: !CPU_USO!%% >> "%LOG%"
     if !CPU_USO! GTR 85 (
-        echo  [!!!] CPU ELEVADA: !CPU_USO!%% - Posible mineria >> "%LOG%"
+        echo  [ALERT] [+20 pts] CPU ELEVADA: !CPU_USO!%% - Posible mineria >> "%LOG%"
         echo  [ALERTA] CPU al !CPU_USO!%%
         set /a SCORE+=20
         set /a ALERTAS+=1
@@ -106,7 +106,7 @@ echo [RED - PUERTOS SOSPECHOSOS] >> "%LOG%"
 for %%P in (%PUERTOS_C2%) do (
     netstat -ano | findstr ":%%P " >nul 2>&1
     if !errorlevel! EQU 0 (
-        echo  [!!!] Puerto C2 activo: %%P >> "%LOG%"
+        echo  [ALERT] [+20 pts] Puerto C2 activo: %%P >> "%LOG%"
         netstat -ano | findstr ":%%P " >> "%LOG%"
         echo  [ALERTA] Puerto C2 activo: %%P
         set /a SCORE+=20
@@ -117,7 +117,7 @@ for %%P in (%PUERTOS_C2%) do (
 for %%P in (%PUERTOS_MINERIA%) do (
     netstat -ano | findstr ":%%P " >nul 2>&1
     if !errorlevel! EQU 0 (
-        echo  [!!!] Puerto mineria activo: %%P >> "%LOG%"
+        echo  [ALERT] [+25 pts] Puerto mineria activo: %%P >> "%LOG%"
         netstat -ano | findstr ":%%P " >> "%LOG%"
         echo  [ALERTA] Puerto de mineria: %%P
         set /a SCORE+=25
@@ -140,7 +140,7 @@ echo. >> "%LOG%"
 for /f "tokens=* skip=2" %%R in ('reg query "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" 2^>nul') do (
     echo %%R | findstr /i "\\temp\\ \\tmp\\ \\appdata\\local\\temp" >nul
     if !errorlevel! EQU 0 (
-        echo  [!!!] Autoarranque desde Temp: %%R >> "%LOG%"
+        echo  [ALERT] [+20 pts] Autoarranque desde Temp: %%R >> "%LOG%"
         echo  [ALERTA] Autoarranque desde Temp: %%R
         set /a SCORE+=20
         set /a ALERTAS+=1
@@ -152,6 +152,14 @@ echo  [M1] Revisando tareas programadas...
 echo [TAREAS PROGRAMADAS] >> "%LOG%"
 schtasks /query /fo CSV /nh >> "%LOG%" 2>nul
 echo. >> "%LOG%"
+
+:: Revisar firmas de hallazgos y acciones de tareas con Authenticode
+echo  [M1] Comprobando firmas digitales de hallazgos...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0modulo1_firmas.ps1" -OutDir "%OUTDIR%"
+if errorlevel 1 (
+    echo  [!] No se pudo completar la comprobacion de firmas. >> "%LOG%"
+    echo  [!] No se pudo completar la comprobacion de firmas.
+)
 
 :: ---- SERVICIOS ----
 echo  [M1] Revisando servicios...
@@ -168,7 +176,7 @@ echo. >> "%LOG%"
 for /f "tokens=*" %%H in ('findstr /v "^#" "C:\Windows\System32\drivers\etc\hosts" 2^>nul ^| findstr /r "[0-9]"') do (
     echo %%H | findstr /v "127.0.0.1\|::1\|0.0.0.0\| localhost" >nul
     if !errorlevel! EQU 0 (
-        echo  [!!!] Entrada HOSTS no estandar: %%H >> "%LOG%"
+        echo  [ALERT] [+15 pts] Entrada HOSTS no estandar: %%H >> "%LOG%"
         echo  [ALERTA] Entrada extraña en HOSTS: %%H
         set /a SCORE+=15
         set /a ALERTAS+=1
@@ -187,7 +195,7 @@ set "EXES_TEMP=0"
 for /f %%F in ('dir /s /b "%TEMP%\*.exe" "%TEMP%\*.ps1" "%TEMP%\*.vbs" "C:\Windows\Temp\*.exe" 2^>nul ^| find /c /v ""') do set "EXES_TEMP=%%F"
 dir /s /b "%TEMP%\*.exe" "%TEMP%\*.ps1" "%TEMP%\*.vbs" "C:\Windows\Temp\*.exe" >> "%LOG%" 2>nul
 if !EXES_TEMP! GTR 0 (
-    echo  [!!!] !EXES_TEMP! ejecutables en TEMP >> "%LOG%"
+    echo  [ALERT] [+10 pts] !EXES_TEMP! ejecutables en TEMP >> "%LOG%"
     echo  [ALERTA] !EXES_TEMP! ejecutables en carpeta TEMP
     set /a SCORE+=10
     set /a ALERTAS+=1
@@ -208,7 +216,7 @@ echo [WINDOWS DEFENDER] >> "%LOG%"
 sc query WinDefend >> "%LOG%" 2>nul
 sc query WinDefend | findstr "RUNNING" >nul 2>&1
 if !errorlevel! NEQ 0 (
-    echo  [!!!] Defender DETENIDO >> "%LOG%"
+    echo  [ALERT] [+20 pts] Defender DETENIDO >> "%LOG%"
     echo  [ALERTA] Windows Defender NO esta activo
     set /a SCORE+=20
     set /a ALERTAS+=1

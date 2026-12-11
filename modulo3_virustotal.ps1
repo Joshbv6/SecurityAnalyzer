@@ -12,13 +12,13 @@
 #param(
 #    [string]$OutDir    = "$env:USERPROFILE\Desktop\SecurityAnalyzer_Report",
 #    [string]$ScoreFile = "$env:USERPROFILE\Desktop\SecurityAnalyzer_Report\score.txt",
-#    [string]$VtApiKey  = "API_KEY_AQUI"  # Reemplaza con tu API Key de VirusTotal (gratuita)
+#    [string]$VtApiKey  = ""  # Reemplaza con tu API Key de VirusTotal (gratuita)
 #)
 
 param(
     [string]$OutDir    = "$PSScriptRoot\reports",
     [string]$ScoreFile = "$PSScriptRoot\reports\score.txt",
-    [string]$VtApiKey  = "API_KEY_AQUI"  # Reemplaza con tu API Key de VirusTotal (gratuita)
+    [string]$VtApiKey  = ""  # Reemplaza con tu API Key de VirusTotal (gratuita)
 )
 
 $Log    = Join-Path $OutDir "modulo3_virustotal.txt"

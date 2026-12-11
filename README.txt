@@ -9,9 +9,11 @@ ESTRUCTURA DE ARCHIVOS
 SecurityAnalyzer/
   EJECUTAR_ANALISIS.bat     <- PUNTO DE ENTRADA PRINCIPAL
   modulo1_base.bat          <- Analisis del sistema en batch
+  modulo1_firmas.ps1        <- Firmas de hallazgos del Modulo 1
   modulo2_profundo.ps1      <- Analisis profundo con PowerShell
   modulo3_virustotal.ps1    <- Verificacion de hashes en VirusTotal
-  modulo4_html.ps1          <- Generacion del reporte HTML
+  modulo4_html.ps1 <- Generacion del reporte HTML por pestañas
+  crear_reporte_zip.ps1     <- Empaquetado de reports al finalizar
   README.txt                <- Este archivo
 
 COMO EJECUTAR
@@ -30,6 +32,7 @@ COMO EJECUTAR
 
    Tambien puedes encontrar todos los ficheros en:
    \reports
+   \reports\reporte_seguridad.zip (paquete listo para compartir)
 
 
 CONFIGURAR VIRUSTOTAL (OPCIONAL PERO RECOMENDADO)
@@ -60,8 +63,10 @@ MODULO 1 - Analisis Base (batch)
   - Procesos activos (mineros, RATs, DDoS tools)
   - Conexiones de red y puertos C2/mineria
   - Claves de registro de autoarranque
-  - Tareas programadas
-  - Servicios de Windows
+  - Tareas programadas: inventario y acciones ejecutadas
+  - Firma Authenticode de procesos indicadores conocidos, archivos en TEMP
+    y acciones/autoarranques sospechosos
+  - Inventario de servicios de Windows
   - Archivo HOSTS y DNS
   - Ejecutables en carpetas temporales
   - Cuentas de usuario y administradores
@@ -74,8 +79,7 @@ MODULO 2 - Analisis Profundo (PowerShell)
   - Procesos del sistema con multiples instancias
   - DLLs cargadas en procesos criticos desde rutas anomalas
   - Subscripciones WMI (metodo de persistencia avanzado)
-  - Historial de PowerShell con patrones de malware
-    (IEX, DownloadString, EncodedCommand, AMSI bypass...)
+  - Ultimas 50 lineas del historial de PowerShell para revision manual
   - Mapa conexiones -> proceso con deteccion de procesos
     del sistema con IPs externas
   - Drivers del kernel en rutas no estandar
@@ -83,6 +87,9 @@ MODULO 2 - Analisis Profundo (PowerShell)
     (Winlogon, Image File Execution Options, BootExecute...)
   - Ejecutables nuevos/modificados en rutas criticas
     (ultimas 72 horas)
+  - Acciones y frecuencia de tareas programadas, ultima/proxima ejecucion,
+    argumentos sospechosos y firma Authenticode
+  - Firma y estado de confianza de procesos activos, DLLs y ejecutables recientes
 
 MODULO 3 - VirusTotal
   - Calcula SHA256 de todos los ejecutables en memoria
@@ -94,11 +101,18 @@ MODULO 3 - VirusTotal
   - Respeta los limites de la API gratuita automaticamente
 
 MODULO 4 - Reporte HTML
+  - Pestañas por módulo: Módulos 1-3 y resumen del Módulo 4
   - Dashboard visual con nivel de riesgo
   - Barra de puntuacion con colores (verde/amarillo/rojo)
   - Tabla de alertas por modulo
-  - Logs completos con pestanas y resaltado de alertas
+  - Trazabilidad de cada incremento de puntos, desglose por modulo y aviso
+    cuando los logs no permiten reconciliar el score total
+  - Duracion del analisis (modulos 1-3), medida desde el lanzador
+  - Tabla de tareas sospechosas de Módulo 2 con frecuencia y ultima/proxima ejecucion
+  - Rutas de los archivos encontrados en TEMP junto al incremento de puntuacion
+  - Log completo dentro de la pestaña correspondiente
   - Recomendaciones segun el nivel detectado
+  - ZIP con todos los archivos de reports, creado al terminar el informe
 
 
 SISTEMA DE PUNTUACION
@@ -112,13 +126,13 @@ Cada alerta suma puntos al score total:
   Puerto de mineria activo                +25 pts
   Process Hollowing detectado             +40 pts
   Proceso del sistema duplicado           +35 pts
-  DLL en proceso critico desde Temp       +25 pts
-  Subscripciones WMI activas              +30 pts
+  DLL en proceso critico en ruta escribible sin firma valida +25 pts
+  Suscripcion WMI no reconocida           +30 pts
   Comando malicioso en historial PS       +20 pts
   Proceso sistema con IP externa          +30 pts
-  Driver en ruta no estandar              +35 pts
+  Driver fuera de ruta Windows sin firma valida +20 pts
   Winlogon Shell/Userinit alterado        +40 pts
-  EXE reciente en System32                +30 pts
+  EXE reciente en System32 sin firma valida +30 pts
   Hash malicioso en VT (>10 AVs)          +50 pts
   Hash malicioso en VT (3-10 AVs)         +30 pts
   Hash sospechoso en VT (<3 AVs)          +15 pts
@@ -126,6 +140,7 @@ Cada alerta suma puntos al score total:
   Windows Defender desactivado            +20 pts
   CPU > 85%%                               +20 pts
   Ejecutables en carpeta TEMP             +10 pts
+  Tarea sospechosa/objetivo no firmado    +25 pts
 
   Niveles de riesgo:
     0-9   pts  -> BAJO         (verde)
@@ -144,6 +159,8 @@ LIMITACIONES CONOCIDAS
   protegidos (anticheat, antivirus, LSA Protected).
 - La puntuacion es orientativa, no un veredicto definitivo.
   Un score bajo no garantiza ausencia de infeccion.
+- Una firma Authenticode valida no garantiza que el archivo sea benigno;
+  "sin firma" o "no verificable" tampoco demuestra por si solo que sea malware.
 
 
 PRIVACIDAD
@@ -153,6 +170,10 @@ Este script NO envia datos a ningun servidor excepto:
   (si la API Key esta configurada).
 Los hashes son identificadores anonimos del fichero,
 no contienen el contenido del archivo.
+- El reporte local incluye hasta 50 lineas recientes del historial de
+  PowerShell; revisalo y redacta datos sensibles antes de compartirlo.
+- El ZIP contiene todos los logs, rutas y datos del reporte; revisalo antes
+  de enviarlo al analista.
 
 
 ================================================================

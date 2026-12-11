@@ -180,6 +180,202 @@ function Test-PublicIPv4 {
     return $true
 }
 
+function Get-FileSignatureInfo {
+    param([string]$Path)
+
+    try {
+        $signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+        $signer = ""
+        if ($null -ne $signature.SignerCertificate) {
+            $signer = $signature.SignerCertificate.Subject
+        }
+
+        return [PSCustomObject]@{
+            Status = [string]$signature.Status
+            Signer = $signer
+        }
+    }
+    catch {
+        return [PSCustomObject]@{
+            Status = "Unavailable"
+            Signer = $_.Exception.Message
+        }
+    }
+}
+
+function Get-TaskTargetPath {
+    param(
+        [string]$Execute,
+        [string]$Arguments
+    )
+
+    $target = [Environment]::ExpandEnvironmentVariables([string]$Execute).Trim()
+    $argumentsExpanded = [Environment]::ExpandEnvironmentVariables([string]$Arguments)
+    $commandText = $target
+    $commandMatch = [regex]::Match(
+        $target,
+        '(?i)^\s*"(?<path>[^"]+\.(?:exe|com|bat|cmd|ps1|vbs|js|dll|py))"|^\s*(?<path>[A-Z]:\\.*?\.(?:exe|com|bat|cmd|ps1|vbs|js|dll|py))(?=\s|,|$)'
+    )
+    if ($commandMatch.Success) {
+        $target = $commandMatch.Groups["path"].Value
+        if ([string]::IsNullOrWhiteSpace($argumentsExpanded)) {
+            $argumentsExpanded = $commandText.Substring($commandMatch.Length)
+        }
+    }
+    else {
+        $target = $target.Trim('"')
+    }
+
+    $hostName = [IO.Path]::GetFileName($target).ToLowerInvariant()
+
+    if ($hostName -match '^(powershell|pwsh|wscript|cscript|cmd|rundll32|regsvr32|python|pythonw|py)\.exe$') {
+        $scriptMatch = [regex]::Match(
+            $argumentsExpanded,
+            '(?i)"(?<path>[^"]+\.(?:ps1|vbs|js|bat|cmd|exe|dll|py))"|(?<path>[A-Z]:\\[^\s"]+\.(?:ps1|vbs|js|bat|cmd|exe|dll|py))'
+        )
+        if ($scriptMatch.Success) {
+            $target = $scriptMatch.Groups["path"].Value
+        }
+    }
+
+    $target = $target -replace '^(?:\\\?\?\\|\\\\\?\\)', ''
+    if ($target -match '^\\SystemRoot\\') {
+        $target = Join-Path $env:windir $target.Substring(12)
+    }
+
+    if (-not [IO.Path]::IsPathRooted($target)) {
+        $command = Get-Command -Name $target -CommandType Application -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($null -ne $command) {
+            $target = $command.Source
+        }
+    }
+
+    return $target
+}
+
+function Format-TaskInterval {
+    param([string]$Interval)
+
+    if ([string]::IsNullOrWhiteSpace($Interval)) {
+        return ""
+    }
+
+    try {
+        $duration = [System.Xml.XmlConvert]::ToTimeSpan($Interval)
+        $parts = @()
+        if ($duration.Days -gt 0) {
+            $parts += "$($duration.Days) d"
+        }
+        if ($duration.Hours -gt 0) {
+            $parts += "$($duration.Hours) h"
+        }
+        if ($duration.Minutes -gt 0) {
+            $parts += "$($duration.Minutes) min"
+        }
+        if ($duration.Seconds -gt 0) {
+            $parts += "$($duration.Seconds) s"
+        }
+        if ($parts.Count -eq 0) {
+            return $Interval
+        }
+
+        return ($parts -join " ")
+    }
+    catch {
+        return $Interval
+    }
+}
+
+function Get-TaskFrequency {
+    param($Task)
+
+    $descriptions = @()
+    foreach ($trigger in @($Task.Triggers)) {
+        if ($null -eq $trigger) {
+            continue
+        }
+
+        $triggerType = [string]$trigger.CimClass
+        if ($triggerType -match ':([^:]+)$') {
+            $triggerType = $Matches[1]
+        }
+
+        switch -Regex ($triggerType) {
+            'DailyTrigger$' {
+                $description = "Diaria (cada $($trigger.DaysInterval) dia(s))"
+                break
+            }
+            'WeeklyTrigger$' {
+                $description = "Semanal (cada $($trigger.WeeksInterval) semana(s); dias: $($trigger.DaysOfWeek))"
+                break
+            }
+            'MonthlyDOWTrigger$' {
+                $description = "Mensual por dia de semana (semanas: $($trigger.WeeksOfMonth); dias: $($trigger.DaysOfWeek); meses: $($trigger.MonthsOfYear))"
+                break
+            }
+            'MonthlyTrigger$' {
+                $description = "Mensual (dias: $($trigger.DaysOfMonth); meses: $($trigger.MonthsOfYear))"
+                break
+            }
+            'LogonTrigger$' {
+                $description = "Al iniciar sesion"
+                if (-not [string]::IsNullOrWhiteSpace([string]$trigger.UserId)) {
+                    $description += " de $($trigger.UserId)"
+                }
+                break
+            }
+            'BootTrigger$' {
+                $description = "Al iniciar Windows"
+                break
+            }
+            'RegistrationTrigger$' {
+                $description = "Al registrar o actualizar la tarea"
+                break
+            }
+            'EventTrigger$' {
+                $description = "Al producirse el evento configurado"
+                break
+            }
+            'SessionStateChangeTrigger$' {
+                $description = "Al cambiar el estado de sesion"
+                break
+            }
+            'TimeTrigger$' {
+                if ([string]::IsNullOrWhiteSpace([string]$trigger.Repetition.Interval)) {
+                    $description = "Una vez (por horario)"
+                }
+                else {
+                    $description = "Por horario"
+                }
+                break
+            }
+            default {
+                $description = "Trigger $triggerType"
+            }
+        }
+
+        $repeatInterval = Format-TaskInterval -Interval ([string]$trigger.Repetition.Interval)
+        if (-not [string]::IsNullOrWhiteSpace($repeatInterval)) {
+            $description += " (repite cada $repeatInterval)"
+        }
+        if (-not $trigger.Enabled) {
+            $description += " [deshabilitado]"
+        }
+        if (-not [string]::IsNullOrWhiteSpace([string]$trigger.StartBoundary)) {
+            $description += " desde $($trigger.StartBoundary)"
+        }
+
+        $descriptions += $description
+    }
+
+    if ($descriptions.Count -eq 0) {
+        return "Sin disparadores registrados (posible ejecucion bajo demanda)"
+    }
+
+    return ($descriptions -join "; ")
+}
+
 # ----------------------------------------------------------------
 # Cabecera
 # ----------------------------------------------------------------
@@ -249,6 +445,7 @@ foreach ($proc in $runningProcesses) {
             Ruta      = $path
             SHA256    = $hash
             Firma     = $signatureStatus
+            Firmado   = ($signatureStatus -eq "Valid")
             Sospecha  = $false
             Motivo    = ""
         }
@@ -460,9 +657,18 @@ foreach ($name in $criticalProcesses) {
                         "DLL en ubicacion escribible dentro de proceso critico: " +
                         "$($proc.ProcessName) -> $dllPath"
                     )
+                    $signature = Get-FileSignatureInfo -Path $dllPath
+                    $message += " | Firma: $($signature.Status)"
 
-                    Write-Log $message "ALERT"
-                    Add-Score 25 $message
+                    if ($signature.Status -eq "Valid") {
+                        Add-Content -LiteralPath $Log -Value (
+                            "    [INFO] DLL en ruta escribible con firma valida: $dllPath | Firmante: $($signature.Signer)"
+                        )
+                    }
+                    else {
+                        Write-Log $message "ALERT"
+                        Add-Score 25 $message
+                    }
                 }
             }
         }
@@ -522,10 +728,6 @@ $totalWmi = (
 
 if ($totalWmi -gt 0) {
 
-    Write-Log `
-        "Se encontraron $totalWmi objetos de suscripcion WMI; revisar manualmente." `
-        "ALERT"
-
     Add-Content -LiteralPath $Log -Value (
         "  Total: $totalWmi"
     )
@@ -547,6 +749,27 @@ if ($totalWmi -gt 0) {
     foreach ($item in $wmiConsumers) {
 
         Add-Content -LiteralPath $Log -Value "  -- Event Consumer --"
+        $wmiCommand = [string]$item.ExecutablePath
+        if ([string]::IsNullOrWhiteSpace($wmiCommand)) {
+            $wmiCommand = [string]$item.ScriptFileName
+        }
+        if ([string]::IsNullOrWhiteSpace($wmiCommand)) {
+            $wmiCommand = [string]$item.CommandLineTemplate
+        }
+
+        $wmiSignatureStatus = "No verificable (script inline o ruta ausente)"
+        if (-not [string]::IsNullOrWhiteSpace($wmiCommand)) {
+            $wmiTarget = Get-TaskTargetPath `
+                -Execute $wmiCommand `
+                -Arguments ([string]$item.CommandLineTemplate)
+            if (Test-Path -LiteralPath $wmiTarget -PathType Leaf) {
+                $wmiSignature = Get-FileSignatureInfo -Path $wmiTarget
+                $wmiSignatureStatus = "$($wmiSignature.Status) | $($wmiSignature.Signer)"
+            }
+            else {
+                $wmiSignatureStatus = "No verificable: $wmiTarget"
+            }
+        }
 
         foreach ($propertyName in @(
             "Name",
@@ -567,6 +790,8 @@ if ($totalWmi -gt 0) {
                 }
             }
         }
+
+        Add-Content -LiteralPath $Log -Value "    Firma del objetivo: $wmiSignatureStatus"
     }
 
     foreach ($item in $wmiBindings) {
@@ -576,7 +801,23 @@ if ($totalWmi -gt 0) {
         )
     }
 
-    Add-Score 30 "Se detectaron objetos de suscripcion WMI"
+    $standardScmSubscription = (
+        $wmiFilters.Count -eq 1 -and
+        $wmiFilters[0].Name -eq "SCM Event Log Filter" -and
+        $wmiConsumers.Count -eq 1 -and
+        $wmiConsumers[0].Name -eq "SCM Event Log Consumer" -and
+        $wmiBindings.Count -eq 1 -and
+        ([string]$wmiBindings[0].Filter) -match "SCM Event Log Filter" -and
+        ([string]$wmiBindings[0].Consumer) -match "SCM Event Log Consumer"
+    )
+
+    if ($standardScmSubscription) {
+        Write-Log "La suscripcion WMI corresponde al registro de eventos SCM de Windows." "OK"
+    }
+    else {
+        Write-Log "Se encontraron $totalWmi objetos de suscripcion WMI; revisar manualmente." "ALERT"
+        Add-Score 30 "Se detectaron objetos de suscripcion WMI"
+    }
 }
 else {
 
@@ -767,7 +1008,7 @@ try {
         }
 
         # Quitar comillas y argumentos comunes para poder analizar la ruta.
-        $normalizedPath = $drv.PathName.Trim()
+        $normalizedPath = [Environment]::ExpandEnvironmentVariables($drv.PathName.Trim())
 
         if ($normalizedPath.StartsWith('"')) {
             $endQuote = $normalizedPath.IndexOf('"', 1)
@@ -781,19 +1022,36 @@ try {
         }
 
         $normalizedPath = $normalizedPath.Trim('"')
+        $normalizedPath = $normalizedPath -replace '^(?:\\\?\?\\|\\\\\?\\)', ''
+        if ($normalizedPath -match '^\\SystemRoot\\') {
+            $normalizedPath = Join-Path $env:windir $normalizedPath.Substring(12)
+        }
 
+        $windowsRootPattern = [regex]::Escape($env:windir.TrimEnd('\'))
         $standardPath = $normalizedPath -match `
-            '^[A-Za-z]:\\Windows\\System32\\|^[A-Za-z]:\\Windows\\SysWOW64\\'
+            "^$windowsRootPattern\\(System32|SysWOW64)\\"
 
         if (-not $standardPath) {
+            $signatureStatus = "No verificable"
+            if (Test-Path -LiteralPath $normalizedPath -PathType Leaf) {
+                $signature = Get-FileSignatureInfo -Path $normalizedPath
+                $signatureStatus = $signature.Status
+            }
 
             $message = (
                 "Driver fuera de una ruta Windows habitual: " +
-                "$($drv.Name) -> $($drv.PathName)"
+                "$($drv.Name) -> $($drv.PathName) | Firma: $signatureStatus"
             )
 
-            Write-Log $message "WARN"
-            Add-Score 20 $message
+            if ($signatureStatus -eq "Valid") {
+                Add-Content -LiteralPath $Log -Value (
+                    "    [INFO] Driver fuera de ruta Windows habitual con firma valida: $($drv.Name) | Firma: $signatureStatus"
+                )
+            }
+            else {
+                Write-Log $message "WARN"
+                Add-Score 20 $message
+            }
         }
     }
 }
@@ -860,9 +1118,15 @@ foreach ($key in $registryKeys) {
 
                     if ($normalized -notmatch `
                         '^C:\\Windows\\system32\\userinit\.exe,?$') {
+                        $target = Get-TaskTargetPath -Execute "$value" -Arguments ""
+                        $signatureStatus = "No verificable"
+                        if (Test-Path -LiteralPath $target -PathType Leaf) {
+                            $signature = Get-FileSignatureInfo -Path $target
+                            $signatureStatus = $signature.Status
+                        }
 
                         $message = (
-                            "Winlogon\Userinit tiene un valor inesperado: $value"
+                            "Winlogon\Userinit tiene un valor inesperado: $value (objetivo: $target, firma: $signatureStatus)"
                         )
 
                         Write-Log $message "ALERT"
@@ -873,9 +1137,15 @@ foreach ($key in $registryKeys) {
                 elseif ($property.Name -eq "Shell") {
 
                     if ("$value".Trim() -ne "explorer.exe") {
+                        $target = Get-TaskTargetPath -Execute "$value" -Arguments ""
+                        $signatureStatus = "No verificable"
+                        if (Test-Path -LiteralPath $target -PathType Leaf) {
+                            $signature = Get-FileSignatureInfo -Path $target
+                            $signatureStatus = $signature.Status
+                        }
 
                         $message = (
-                            "Winlogon\Shell tiene un valor inesperado: $value"
+                            "Winlogon\Shell tiene un valor inesperado: $value (objetivo: $target, firma: $signatureStatus)"
                         )
 
                         Write-Log $message "ALERT"
@@ -896,13 +1166,105 @@ foreach ($key in $registryKeys) {
 }
 
 # ================================================================
-# BLOQUE I - EJECUTABLES MODIFICADOS RECIENTEMENTE
+# BLOQUE I - TAREAS PROGRAMADAS Y FIRMAS DE ACCIONES
+# ================================================================
+
+Write-Host "`n  [M2-I] Analizando acciones y firmas de tareas programadas..." -ForegroundColor Cyan
+Add-Content -LiteralPath $Log -Value "[I] TAREAS PROGRAMADAS Y FIRMAS"
+Add-Content -LiteralPath $Log -Value $Sep
+
+try {
+    $scheduledTasks = @(Get-ScheduledTask -ErrorAction Stop)
+    Add-Content -LiteralPath $Log -Value "  Tareas analizadas: $($scheduledTasks.Count)"
+
+    foreach ($task in $scheduledTasks) {
+        $taskName = "$($task.TaskPath)$($task.TaskName)"
+        $frequency = Get-TaskFrequency -Task $task
+        $lastRun = "No disponible"
+        $nextRun = "No disponible"
+
+        try {
+            $taskInfo = Get-ScheduledTaskInfo -InputObject $task -ErrorAction Stop
+            if ($taskInfo.LastRunTime -gt [datetime]"2000-01-01") {
+                $lastRun = $taskInfo.LastRunTime.ToString("yyyy-MM-dd HH:mm:ss")
+            }
+            else {
+                $lastRun = "Nunca registrada"
+            }
+
+            if ($taskInfo.NextRunTime -gt [datetime]"2000-01-01") {
+                $nextRun = $taskInfo.NextRunTime.ToString("yyyy-MM-dd HH:mm:ss")
+            }
+            else {
+                $nextRun = "No programada"
+            }
+        }
+        catch {
+            Add-Content -LiteralPath $Log -Value (
+                "  [WARN] No se pudo obtener la ultima/proxima ejecucion de '$taskName': $($_.Exception.Message)"
+            )
+        }
+
+        $taskSummary = (
+            "Tarea=$taskName | Estado=$($task.State) | Oculta=$($task.Settings.Hidden) | Frecuencia=$frequency | UltimaEjecucion=$lastRun | ProximaEjecucion=$nextRun"
+        )
+
+        if (@($task.Actions).Count -eq 0) {
+            Add-Content -LiteralPath $Log -Value "  $taskSummary | Sin acciones"
+            continue
+        }
+
+        foreach ($action in @($task.Actions)) {
+            $execute = [Environment]::ExpandEnvironmentVariables([string]$action.Execute)
+            $arguments = [Environment]::ExpandEnvironmentVariables([string]$action.Arguments)
+            if ([string]::IsNullOrWhiteSpace($execute)) {
+                Add-Content -LiteralPath $Log -Value (
+                    "  $taskSummary | Accion sin ruta ejecutable"
+                )
+                continue
+            }
+
+            $target = Get-TaskTargetPath -Execute $execute -Arguments $arguments
+            $writablePath = $target -match '(?i)\\(AppData|Temp|Downloads)\\|\\Users\\Public\\|\\ProgramData\\'
+            $suspiciousArguments = $arguments -match '(?i)(?:^|\s)-(?:enc|encodedcommand)\b|DownloadString|FromBase64String|Invoke-WebRequest|Start-BitsTransfer|IEX\s*\('
+            $signatureStatus = "No verificable"
+            $signer = ""
+
+            if (Test-Path -LiteralPath $target -PathType Leaf) {
+                $signature = Get-FileSignatureInfo -Path $target
+                $signatureStatus = $signature.Status
+                $signer = $signature.Signer
+            }
+
+            $taskLine = (
+                "  $taskSummary | Ejecuta=$execute | Argumentos=$arguments | Objetivo=$target | Firma=$signatureStatus | Firmante=$signer"
+            )
+
+            if ($suspiciousArguments -or ($writablePath -and $signatureStatus -ne "Valid")) {
+                Add-Content -LiteralPath $Log -Value $taskLine
+                $message = "Accion sospechosa en tarea programada '$taskName': $target (firma: $signatureStatus)"
+                Add-Score 25 $message
+            }
+            else {
+                Add-Content -LiteralPath $Log -Value $taskLine
+            }
+        }
+    }
+}
+catch {
+    Write-Log "No se pudieron consultar las tareas programadas: $($_.Exception.Message)" "WARN"
+}
+
+Add-Content -LiteralPath $Log -Value ""
+
+# ================================================================
+# BLOQUE J - EJECUTABLES MODIFICADOS RECIENTEMENTE
 # ================================================================
 
 Write-Host ""
-Write-Host "  [M2-I] Buscando ejecutables modificados recientemente..." -ForegroundColor Cyan
+Write-Host "  [M2-J] Buscando ejecutables modificados recientemente..." -ForegroundColor Cyan
 
-Add-Content -LiteralPath $Log -Value "[I] EJECUTABLES RECIENTES"
+Add-Content -LiteralPath $Log -Value "[J] EJECUTABLES RECIENTES"
 Add-Content -LiteralPath $Log -Value $Sep
 
 # ----------------------------------------------------------------
@@ -993,11 +1355,14 @@ foreach ($basePath in $criticalPaths) {
             $foundInPath++
             $totalRecentFiles++
 
+            $signature = Get-FileSignatureInfo -Path $file.FullName
             $line = (
-                "    [NUEVO/MOD] {0} ({1:yyyy-MM-dd HH:mm} / {2} bytes)" -f `
+                "    [NUEVO/MOD] {0} ({1:yyyy-MM-dd HH:mm} / {2} bytes) | Firma: {3} | Firmante: {4}" -f `
                 $file.FullName,
                 $file.LastWriteTime,
-                $file.Length
+                $file.Length,
+                $signature.Status,
+                $signature.Signer
             )
 
             Add-Content -LiteralPath $Log -Value $line
@@ -1007,15 +1372,30 @@ foreach ($basePath in $criticalPaths) {
             ) -ForegroundColor White
 
             # System32 / SysWOW64
-            if ($basePath -match '\\System32$|\\SysWOW64$') {
+            if (
+                $basePath -match '\\System32$|\\SysWOW64$' -and
+                $signature.Status -notin @("Valid", "Unavailable", "NotSupported")
+            ) {
 
                 $message = (
                     "Ejecutable modificado recientemente en una carpeta critica: " +
-                    $file.FullName
+                    $file.FullName +
+                    " | Firma: " + $signature.Status
                 )
 
                 Write-Log $message "ALERT"
                 Add-Score 30 $message
+            }
+            elseif ($basePath -match '\\System32$|\\SysWOW64$') {
+                $signatureReview = if ($signature.Status -eq "Valid") {
+                    "firma valida"
+                }
+                else {
+                    "firma no verificable ($($signature.Status))"
+                }
+                Add-Content -LiteralPath $Log -Value (
+                    "    [INFO] Ejecutable reciente en carpeta critica con ${signatureReview}: $($file.FullName)"
+                )
             }
         }
 

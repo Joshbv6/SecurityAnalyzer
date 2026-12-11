@@ -10,6 +10,9 @@ set "SCORE_FILE=%~2"
 set "LOG=%OUTDIR%\modulo1_base.txt"
 set "LINEA================================================================"
 
+:: Inicializar contrato estructurado de hallazgos
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0modulo0_hallazgos.ps1" -Operation Reset -OutDir "%OUTDIR%"
+
 :: Inicializar variables de score
 set "SCORE=0"
 set "ALERTAS=0"
@@ -56,6 +59,7 @@ for %%P in (%PROC_BOTNET%) do (
     tasklist /FI "IMAGENAME eq %%P" 2>nul | find /i "%%P" >nul
     if !errorlevel! EQU 0 (
         echo  [ALERT] [+45 pts] RAT/BOTNET ACTIVO: %%P >> "%LOG%"
+        powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0modulo0_hallazgos.ps1" -Operation ProcessPaths -ProcessName "%%P" -OutDir "%OUTDIR%" >> "%LOG%" 2>&1
         echo  [ALERTA CRITICA] RAT/BotNet detectado: %%P
         set /a SCORE+=45
         set /a ALERTAS+=1
@@ -102,26 +106,20 @@ echo. >> "%LOG%"
 set "PUERTOS_C2=4444 5555 6666 6667 6668 6669 1080 31337 54321 65535 9001 9030"
 set "PUERTOS_MINERIA=3333 3334 4444 5555 7777 8333 9999 14444 14433 45560"
 
-echo [RED - PUERTOS SOSPECHOSOS] >> "%LOG%"
+echo [RED - PUERTOS CONOCIDOS (CONTEXTO)] >> "%LOG%"
 for %%P in (%PUERTOS_C2%) do (
-    netstat -ano | findstr ":%%P " >nul 2>&1
+    netstat -ano | findstr /C:":%%P " >nul 2>&1
     if !errorlevel! EQU 0 (
-        echo  [ALERT] [+20 pts] Puerto C2 activo: %%P >> "%LOG%"
-        netstat -ano | findstr ":%%P " >> "%LOG%"
-        echo  [ALERTA] Puerto C2 activo: %%P
-        set /a SCORE+=20
-        set /a ALERTAS+=1
+        echo  [INFO] Puerto habitual de C2 observado: %%P. Se muestra como contexto, no se puntua sin proceso y estado. >> "%LOG%"
+        netstat -ano | findstr /C:":%%P " >> "%LOG%"
     )
 )
 
 for %%P in (%PUERTOS_MINERIA%) do (
-    netstat -ano | findstr ":%%P " >nul 2>&1
+    netstat -ano | findstr /C:":%%P " >nul 2>&1
     if !errorlevel! EQU 0 (
-        echo  [ALERT] [+25 pts] Puerto mineria activo: %%P >> "%LOG%"
-        netstat -ano | findstr ":%%P " >> "%LOG%"
-        echo  [ALERTA] Puerto de mineria: %%P
-        set /a SCORE+=25
-        set /a ALERTAS+=1
+        echo  [INFO] Puerto habitual de mineria observado: %%P. Se muestra como contexto, no se puntua sin proceso y estado. >> "%LOG%"
+        netstat -ano | findstr /C:":%%P " >> "%LOG%"
     )
 )
 echo. >> "%LOG%"
@@ -232,6 +230,13 @@ echo. >> "%LOG%"
 echo SCORE=!SCORE!>  "%SCORE_FILE%"
 echo ALERTAS=!ALERTAS!>> "%SCORE_FILE%"
 
+:: Exportar hallazgos estructurados conservando el TXT legible
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0modulo0_hallazgos.ps1" -Operation ImportLog -OutDir "%OUTDIR%" -LogPath "%LOG%" -Module "M1"
+if errorlevel 1 (
+    echo  [!] No se pudo validar el contrato estructurado de hallazgos. >> "%LOG%"
+)
+
 echo  [M1] Modulo 1 completado. Score actual: !SCORE! / Alertas: !ALERTAS!
+echo   [ESTADO] comprobaciones=analizada; herramientas o permisos faltantes deben revisarse como parcial/error >> "%LOG%"
 
 endlocal & exit /b 0

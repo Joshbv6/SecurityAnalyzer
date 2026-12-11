@@ -62,10 +62,25 @@ for /f "delims=" %%T in ('powershell -NoProfile -Command "[DateTimeOffset]::UtcN
 :: ---- MODULO 1: Analisis base ----
 echo.
 echo  [MODULO 1/4] Ejecutando analisis base del sistema...
+set "M1_START_UNIX_MS="
+for /f "delims=" %%T in ('powershell -NoProfile -Command "[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()"') do set "M1_START_UNIX_MS=%%T"
+if not defined M1_START_UNIX_MS set "M1_START_UNIX_MS=0"
 
 call "%DIR%\modulo1_base.bat" "%OUTDIR%" "%SCORE_FILE%"
 
 set "M1_ERROR=%ERRORLEVEL%"
+set "M1_STATUS=analizada"
+set "M1_ERRORS=0"
+if not "%M1_ERROR%"=="0" (
+    set "M1_STATUS=error"
+    set "M1_ERRORS=1"
+)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%DIR%\modulo0_estado.ps1" -OutDir "%OUTDIR%" -Module M1 -StartUnixMs !M1_START_UNIX_MS! -Status !M1_STATUS! -ErrorCount !M1_ERRORS!
+if errorlevel 1 (
+    echo [!!!] No se pudo guardar el estado del Modulo 1.
+    pause
+    exit /b 1
+)
 
 if "%M1_ERROR%"=="0" goto M1_OK
 

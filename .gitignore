@@ -1,1 +1,7 @@
 reports/*
+.vtapikey
+security_analyzer_exceptions.json
+security_analyzer_p4_config.json
+security_analyzer_config.json
+*.zip
+hallazgos.jsonl
